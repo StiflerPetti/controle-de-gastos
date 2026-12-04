@@ -8,7 +8,7 @@
 (function (g) {
   'use strict';
   var DB = 'mara-db', ST = 'outbox', LOCK = 'mara-outbox-lock';
-  var OK = ['success', 'updated', 'deleted', 'meta_updated', 'investment_created', 'investment_deleted', 'duplicate', 'not_found'];
+  var OK = ['success', 'updated', 'deleted', 'meta_updated', 'investment_created', 'investment_deleted', 'duplicate', 'not_found', 'config_updated'];
   var memoria = null; // fallback se o IndexedDB estiver indisponível
 
   function abrir() {
@@ -57,7 +57,7 @@
       invalid_row: 'Linha inválida na planilha', row_changed: 'A linha mudou na planilha (recarregue e tente de novo)',
       invalid_meta: 'Teto inválido', invalid_investment: 'Dados do investimento inválidos',
       invalid_operation_type: 'Tipo de operação inválido', missing_investment_id: 'Registro sem identificação',
-      empty_body: 'Envio vazio'
+      empty_body: 'Envio vazio', invalid_brapi_token: 'Token da brapi em formato inválido'
     };
     return m[err] || String(err || 'Erro desconhecido').slice(0, 160);
   }

@@ -412,7 +412,7 @@
       <details class="mt-4 group">
         <summary class="cursor-pointer list-none text-xs text-ink-3 hover:text-ink-2 flex items-center gap-1.5"><i class="fa-solid fa-chevron-right text-[9px] transition-transform group-open:rotate-90"></i> Fonte das cotações automáticas</summary>
         <div class="inset p-4 mt-3 text-xs text-ink-2 leading-relaxed">
-          <p>Ativos com ticker da B3 (ex.: VWRA11) são cotados pela <strong>brapi.dev</strong>. O plano gratuito exige um token: crie a conta em brapi.dev, copie o token e cole aqui. Ele fica só neste aparelho.</p>
+          <p>Ativos com ticker da B3 (ex.: VWRA11) são cotados pela <strong>brapi.dev</strong>. O plano gratuito exige um token: crie a conta em brapi.dev, copie o token e cole aqui uma única vez. Ele fica guardado no Apps Script (não no site) e chega sozinho aos outros aparelhos ao sincronizar.</p>
           <p class="mt-2">Títulos do Tesouro não têm cotação gratuita: informe o preço unitário (ou o saldo) que aparece no app do banco ou no site do Tesouro. O valor fica salvo e mostra a data.</p>
           <div class="flex gap-2 mt-3">
             <input id="brapiToken" type="password" autocomplete="off" placeholder="Token brapi.dev" class="field field-sm">
@@ -705,6 +705,14 @@ function aplicarDadosNaTela(data) {
     data: isoDe(g.data), valor: parseNumero(g.valor), imagemUrl: g.imagemUrl || ''
   }));
   const m = parseNumero(data?.meta); if (m > 0) metaServidor = m;
+  if (typeof data?.brapiToken === 'string' && data.brapiToken && data.brapiToken !== localStorage.getItem(BRAPI_KEY)) {
+    localStorage.setItem(BRAPI_KEY, data.brapiToken);
+    if ($('brapiToken')) $('brapiToken').value = data.brapiToken;
+  } else if (data?.brapiToken === '' && localStorage.getItem(BRAPI_KEY) && localStorage.getItem('mara_brapi_migrado') !== localStorage.getItem(BRAPI_KEY) && !filaItens.some(i => i.kind === 'config')) {
+    // Token digitado antes desta versão: envia uma vez para o Apps Script, para os outros aparelhos receberem.
+    localStorage.setItem('mara_brapi_migrado', localStorage.getItem(BRAPI_KEY));
+    enfileirar('config', { action: 'setBrapiToken', brapiToken: localStorage.getItem(BRAPI_KEY) });
+  }
   investimentosServidor = Array.isArray(data?.investimentos) ? data.investimentos.map(i => ({ ...i, data: isoDe(i.data) })) : [];
   temDados = true;
   recompor(); renderTudo();
@@ -815,6 +823,7 @@ function descreverItem(it) {
     case 'gastoDelete': return { icone: 'fa-trash-can', titulo: 'Exclusão: ' + (l.desc || p.expectDesc || 'lançamento'), sub: l.valor != null ? fmtBRL(l.valor) : '' };
     case 'invCreate': return { icone: 'fa-arrow-trend-up', titulo: `${p.tipo}: ${p.ativo}`, sub: `${fmtBRL(p.valor)}${l.bytes ? ' · nota ' + fmtBytes(l.bytes) : ''}` };
     case 'invDelete': return { icone: 'fa-trash-can', titulo: 'Exclusão de operação', sub: l.ativo || '' };
+    case 'config': return { icone: 'fa-key', titulo: 'Token da brapi', sub: p.brapiToken ? 'salvar para todos os aparelhos' : 'remover' };
     case 'meta': return { icone: 'fa-bullseye', titulo: 'Novo teto mensal', sub: fmtBRL(parseNumero(p.meta)) };
     default: return { icone: 'fa-cloud-arrow-up', titulo: it.kind, sub: '' };
   }
@@ -1686,7 +1695,14 @@ function ligarEventos() {
     const inp = document.querySelector(`[data-cot="${CSS.escape(k)}"]`); if (inp) inp.focus();
   });
   $('brapiToken').value = localStorage.getItem(BRAPI_KEY) || '';
-  $('btnSalvarBrapi').onclick = () => { const v = $('brapiToken').value.trim(); if (v) localStorage.setItem(BRAPI_KEY, v); else localStorage.removeItem(BRAPI_KEY); toast(v ? 'Token salvo neste aparelho.' : 'Token removido.', 'ok'); atualizarCotacoesInvestimentos(true); };
+  $('btnSalvarBrapi').onclick = async () => {
+    const v = $('brapiToken').value.trim();
+    if (v) localStorage.setItem(BRAPI_KEY, v); else localStorage.removeItem(BRAPI_KEY);
+    for (const it of filaItens.filter(i => i.kind === 'config' && i.status !== 'enviando')) await MaraOutbox.apagar(it.clientId);
+    await enfileirar('config', { action: 'setBrapiToken', brapiToken: v });
+    toast(v ? 'Token salvo. Os outros aparelhos recebem na próxima sincronização.' : 'Token removido.', 'ok', 4200);
+    atualizarCotacoesInvestimentos(true);
+  };
 
   // luz que acompanha o cursor (só desktop)
   if (!reduzMovimento && matchMedia('(hover:hover) and (pointer:fine)').matches) {
