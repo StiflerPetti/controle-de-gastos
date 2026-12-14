@@ -5,7 +5,7 @@
  */
 importScripts('./outbox.js');
 
-var VERSAO = 'mara-v8';
+var VERSAO = 'mara-v9';
 var CASCO = ['./', './index.html', './outbox.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 var CDN = /^https:\/\/(cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)\//;
 
