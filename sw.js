@@ -5,7 +5,40 @@
  */
 importScripts('./outbox.js');
 
-var VERSAO = 'mara-v9';
+var VERSAO = 'mara-v10';
+var SHARE_DB = 'mara-share', SHARE_ST = 'recebidos';
+
+function shareDB() {
+  return new Promise(function (res, rej) {
+    var r = indexedDB.open(SHARE_DB, 1);
+    r.onupgradeneeded = function () { if (!r.result.objectStoreNames.contains(SHARE_ST)) r.result.createObjectStore(SHARE_ST, { keyPath: 'id' }); };
+    r.onsuccess = function () { res(r.result); };
+    r.onerror = function () { rej(r.error); };
+  });
+}
+function guardarCompartilhados(itens) {
+  return shareDB().then(function (db) {
+    return new Promise(function (res, rej) {
+      var tx = db.transaction(SHARE_ST, 'readwrite');
+      itens.forEach(function (i) { tx.objectStore(SHARE_ST).put(i); });
+      tx.oncomplete = function () { db.close(); res(); };
+      tx.onerror = function () { db.close(); rej(tx.error); };
+    });
+  });
+}
+// Recebe os arquivos que o Android manda pelo menu "Compartilhar" e guarda para a
+// página abrir no formulário de novo gasto. (Funciona com o app instalado pelo Chrome.)
+function receberCompartilhamento(req) {
+  var destino = new URL('./?compartilhado=1', self.registration.scope);
+  return req.formData().then(function (fd) {
+    var arquivos = fd.getAll('arquivo').concat(fd.getAll('arquivos')).filter(function (f) { return f && typeof f === 'object' && f.size > 0; });
+    if (!arquivos.length) { destino.searchParams.set('compartilhado', '0'); return Response.redirect(destino.href, 303); }
+    var agora = Date.now();
+    return guardarCompartilhados(arquivos.map(function (f, i) {
+      return { id: 'c' + agora.toString(36) + i + Math.random().toString(36).slice(2, 8), nome: f.name || 'comprovante', mime: f.type || 'application/octet-stream', tamanho: f.size, blob: f, recebidoEm: agora };
+    })).then(function () { return Response.redirect(destino.href, 303); });
+  }).catch(function () { destino.searchParams.set('compartilhado', 'erro'); return Response.redirect(destino.href, 303); });
+}
 var CASCO = ['./', './index.html', './outbox.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 var CDN = /^https:\/\/(cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)\//;
 
@@ -20,9 +53,12 @@ self.addEventListener('activate', function (e) {
 });
 
 self.addEventListener('fetch', function (e) {
-  var req = e.request;
+  var req = e.request, url = new URL(req.url);
+  if (req.method === 'POST' && url.origin === self.location.origin && url.pathname.endsWith('/compartilhar')) {
+    e.respondWith(receberCompartilhamento(req));
+    return;
+  }
   if (req.method !== 'GET') return;
-  var url = new URL(req.url);
 
   // Página: abre na hora pelo cache e busca a versão nova em segundo plano
   // (a atualização aparece na próxima abertura). Sem cache, vai à rede.

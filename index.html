@@ -257,6 +257,7 @@
           <div class="dz-icon"><i class="fa-solid fa-camera"></i></div>
           <p class="text-sm font-medium mt-3">Fotografar ou escolher comprovante</p>
           <p class="text-[11.5px] text-ink-3 mt-1"><span class="hidden md:inline">Arraste, cole (Ctrl+V) ou clique · </span>JPG, PNG, HEIC ou PDF</p>
+          <p class="text-[11px] text-ink-3 mt-2"><i class="fa-solid fa-share-nodes mr-1"></i>No celular, use <b>Compartilhar → MaRa</b> direto do WhatsApp</p>
         </div>
 
         <div id="anexoPreview" class="attach mt-4 hidden">
@@ -877,6 +878,7 @@ async function submeterSenha() {
   try { await MaraOutbox.trocarToken(token); } catch (e) { }
   salvarCache(r.data); aplicarDadosNaTela(r.data); marcarSync();
   dispararFila();
+  consumirCompartilhados();
 }
 
 /* ---------------- dados ---------------- */
@@ -1090,6 +1092,47 @@ async function prepararAnexo(file) {
 }
 function nomeGenerico(n) { return /^(img|image|imagem|screenshot|screen ?shot|captura|whatsapp|photo|foto|pxl|dsc|signal|telegram|\d{6,})/i.test(n); }
 
+/* ---- comprovantes recebidos por compartilhamento (Web Share Target) ---- */
+const SHARE_DB = 'mara-share', SHARE_ST = 'recebidos';
+function shareDB() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(SHARE_DB, 1);
+    r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(SHARE_ST)) r.result.createObjectStore(SHARE_ST, { keyPath: 'id' }); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function lerCompartilhados() {
+  try { const db = await shareDB(); const l = await new Promise((res, rej) => { const q = db.transaction(SHARE_ST, 'readonly').objectStore(SHARE_ST).getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); }); db.close(); return l.sort((a, b) => a.recebidoEm - b.recebidoEm); }
+  catch (e) { return []; }
+}
+async function limparCompartilhados() {
+  try { const db = await shareDB(); await new Promise((res, rej) => { const tx = db.transaction(SHARE_ST, 'readwrite'); tx.objectStore(SHARE_ST).clear(); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); db.close(); } catch (e) { }
+}
+let compartilhadosPendentes = [], compartilhadoTotal = 0, compartilhadoFeitos = 0;
+async function consumirCompartilhados(aviso) {
+  try { if (location.search) history.replaceState(null, '', location.pathname + location.hash); } catch (e) { }
+  if (aviso === '0') { toast('Nenhum arquivo veio no compartilhamento.', 'warn', 4000); return; }
+  if (aviso === 'erro') { toast('Não consegui receber o arquivo compartilhado. Tente de novo.', 'erro', 4600); return; }
+  if (!getToken()) return; // sem chave: fica guardado e abre depois de desbloquear
+  const lista = await lerCompartilhados();
+  await limparCompartilhados();
+  if (!lista.length) return;
+  compartilhadosPendentes = lista; compartilhadoTotal = lista.length; compartilhadoFeitos = 0;
+  proximoCompartilhado();
+}
+function proximoCompartilhado() {
+  const r = compartilhadosPendentes.shift();
+  if (!r) { compartilhadoTotal = 0; return; }
+  compartilhadoFeitos++;
+  mudarAba('financas');
+  const arq = new File([r.blob], r.nome || 'comprovante.jpg', { type: r.mime || (r.blob && r.blob.type) || 'application/octet-stream' });
+  setTimeout(() => {
+    receberArquivoGasto(arq);
+    if (compartilhadoTotal > 1) toast(`Comprovante ${compartilhadoFeitos} de ${compartilhadoTotal}. Preencha e salve para ir ao próximo.`, 'info', 4200);
+  }, 80);
+}
+function cancelarLoteCompartilhado() { if (compartilhadosPendentes.length) { compartilhadosPendentes = []; compartilhadoTotal = 0; } }
+
 /* ---- comprovante do gasto ---- */
 function abrirFormulario(focar = true) {
   $('formConfirmacao').classList.add('open');
@@ -1143,6 +1186,7 @@ async function salvarGasto() {
     $('descInput').value = ''; $('valorInput').value = '';
     removerAnexo(true); fecharFormulario();
     if (navigator.onLine) toast('Lançamento salvo. Enviando para a planilha…', 'info', 2200);
+    if (compartilhadosPendentes.length) setTimeout(proximoCompartilhado, 650);
   } catch (e) { toast(e.message || 'Não foi possível salvar.', 'erro'); }
   finally { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-arrow-up text-xs"></i><span>Salvar lançamento</span>'; }
 }
@@ -2175,7 +2219,7 @@ function ligarEventos() {
   });
   $('btnRemoverAnexo').onclick = () => removerAnexo(true);
   $('btnSemComprovante').onclick = () => { removerAnexo(true); abrirFormulario(true); };
-  $('btnCancelarForm').onclick = () => { removerAnexo(true); fecharFormulario(); };
+  $('btnCancelarForm').onclick = () => { cancelarLoteCompartilhado(); removerAnexo(true); fecharFormulario(); };
   $('btnSalvar').onclick = salvarGasto;
   $('valorInput').addEventListener('keydown', e => { if (e.key === 'Enter') salvarGasto(); });
   $('catChips').onclick = e => { const b = e.target.closest('[data-cat]'); if (b) selecionarCat(b.dataset.cat); };
@@ -2265,6 +2309,7 @@ function ligarEventos() {
 
 /* ---------------- início ---------------- */
 function iniciar() {
+  const avisoCompartilhado = new URLSearchParams(location.search).get('compartilhado');
   configurarChart();
   const catOpts = CATEGORIAS.map(c => `<option>${c}</option>`).join('');
   $('editCategoria').innerHTML = catOpts;
@@ -2290,6 +2335,7 @@ function iniciar() {
   mudarAba(abaInicial || 'financas');
   requestAnimationFrame(moverIndicadores);
   atualizarChip();
+  consumirCompartilhados(avisoCompartilhado);
 }
 iniciar();
 
